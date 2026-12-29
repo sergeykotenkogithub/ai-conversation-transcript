@@ -2,10 +2,17 @@
 
 import { FormEvent, KeyboardEvent, useMemo, useRef, useState } from "react";
 import { highlightFacts } from "@/lib/highlight";
-import { MAX_TRANSCRIPT_LENGTH, type MeetingSummary } from "@/lib/schema";
+import {
+  MAX_TRANSCRIPT_LENGTH,
+  type MeetingSummary,
+  type MeetingTask,
+} from "@/lib/schema";
 import { SAMPLE_TRANSCRIPTS } from "@/lib/samples";
 
 type Status = "idle" | "loading" | "success" | "error";
+type TaskView = "all" | "people";
+
+const UNASSIGNED_LABEL = "не назначен";
 
 export function MeetingWorkspace() {
   const [transcript, setTranscript] = useState("");
@@ -14,12 +21,14 @@ export function MeetingWorkspace() {
   const [error, setError] = useState<string | null>(null);
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [selectedSampleId, setSelectedSampleId] = useState<string | null>(null);
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [copied, setCopied] = useState<"ok" | "fail" | null>(null);
   const [checkedTasks, setCheckedTasks] = useState<Record<number, boolean>>({});
+  const [taskView, setTaskView] = useState<TaskView>("all");
   const resultRef = useRef<HTMLElement>(null);
 
   const isLoading = status === "loading";
   const usage = Math.min(transcript.length / MAX_TRANSCRIPT_LENGTH, 1);
+  const overLimit = transcript.length > MAX_TRANSCRIPT_LENGTH;
 
   const canSubmit = useMemo(
     () => !isLoading && transcript.length <= MAX_TRANSCRIPT_LENGTH,
@@ -27,8 +36,14 @@ export function MeetingWorkspace() {
   );
 
   function revealResult() {
-    if (window.matchMedia("(max-width: 1023px)").matches) {
-      resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (window.matchMedia("(max-width: 900px)").matches) {
+      const reduceMotion = window.matchMedia(
+        "(prefers-reduced-motion: reduce)",
+      ).matches;
+      resultRef.current?.scrollIntoView({
+        behavior: reduceMotion ? "auto" : "smooth",
+        block: "start",
+      });
     }
   }
 
@@ -56,8 +71,9 @@ export function MeetingWorkspace() {
 
     setFieldError(null);
     setError(null);
-    setCopiedKey(null);
+    setCopied(null);
     setCheckedTasks({});
+    setTaskView("all");
     setStatus("loading");
     revealResult();
 
@@ -109,66 +125,21 @@ export function MeetingWorkspace() {
     }
   }
 
-  async function copyText(key: string, text: string) {
-    const copiedOk = await writeClipboard(text);
-    setCopiedKey(copiedOk ? key : `${key}-failed`);
-  }
-
-  function buildSummaryText(summary: MeetingSummary) {
-    return summary.summary;
-  }
-
-  function buildTasksText(summary: MeetingSummary) {
-    if (summary.tasks.length === 0) {
-      return "На встрече задачи не обсуждали.";
-    }
-
-    return summary.tasks
-      .map((task, index) => {
-        const details = [
-          task.assignee,
-          task.deadline ? `срок: ${task.deadline}` : null,
-        ]
-          .filter(Boolean)
-          .join(", ");
-
-        return `${index + 1}. ${task.action}${details ? ` — ${details}` : ""}`;
-      })
-      .join("\n");
-  }
-
-  function buildAllText(summary: MeetingSummary) {
-    return [
-      "Резюме встречи",
-      summary.summary,
-      "",
-      "Задачи",
-      buildTasksText(summary),
-    ].join("\n");
-  }
-
-  function downloadMarkdown(summary: MeetingSummary) {
-    const blob = new Blob([buildAllText(summary)], {
-      type: "text/markdown;charset=utf-8",
-    });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "svodka.md";
-    link.click();
-    URL.revokeObjectURL(url);
+  async function copyMarkdown(summary: MeetingSummary) {
+    const copiedOk = await writeClipboard(buildMarkdown(summary));
+    setCopied(copiedOk ? "ok" : "fail");
   }
 
   return (
     <div className="workspace">
       <section className="panel panel-input">
         <div className="panel-heading">
-          <h1>Текст встречи</h1>
+          <h2>Текст встречи</h2>
           <p>Вставьте расшифровку. Сроки и ответственные появятся только если их назвали.</p>
         </div>
 
         <div className="sample-toolbar">
-          <span className="sample-label">Примеры:</span>
+          <span className="sample-label">Примеры</span>
           <div className="sample-row" aria-label="Примеры текста">
             {SAMPLE_TRANSCRIPTS.map((sample) => (
               <button
@@ -217,7 +188,10 @@ export function MeetingWorkspace() {
 
           <div className="composer-meta">
             <div className="counter-block">
-              <p id="transcript-hint" className="counter">
+              <p
+                id="transcript-hint"
+                className={overLimit ? "counter is-over" : "counter"}
+              >
                 {transcript.length.toLocaleString("ru-RU")} /{" "}
                 {MAX_TRANSCRIPT_LENGTH.toLocaleString("ru-RU")}
               </p>
@@ -233,11 +207,9 @@ export function MeetingWorkspace() {
                 onClick={clearTranscript}
                 disabled={isLoading || transcript.length === 0}
               >
-                <TrashIcon />
                 Очистить
               </button>
               <button type="submit" className="primary" disabled={!canSubmit}>
-                <SparkIcon />
                 {isLoading ? "Собираем сводку…" : "Составить сводку"}
                 <kbd>Ctrl + Enter</kbd>
               </button>
@@ -264,53 +236,44 @@ export function MeetingWorkspace() {
             <p>Резюме и задачи по фактам из текста.</p>
           </div>
           {status === "success" && result ? (
-            <div className="result-tools">
-              <button
-                type="button"
-                className="tool-button"
-                onClick={() => void copyText("all", buildAllText(result))}
-              >
-                <CopyIcon />
-                {copiedKey === "all"
-                  ? "Скопировано"
-                  : copiedKey === "all-failed"
-                    ? "Не скопировалось"
-                    : "Скопировать всё"}
-              </button>
-              <button
-                type="button"
-                className="tool-button"
-                onClick={() => downloadMarkdown(result)}
-              >
-                <DownloadIcon />
-                .md
-              </button>
-            </div>
+            <button
+              type="button"
+              className="tool-button"
+              onClick={() => void copyMarkdown(result)}
+            >
+              {copied === "ok"
+                ? "Скопировано"
+                : copied === "fail"
+                  ? "Не скопировалось"
+                  : "Копировать в Markdown"}
+            </button>
           ) : null}
         </div>
 
-        {status === "idle" ? <EmptyState /> : null}
-        {status === "loading" ? <LoadingState /> : null}
-        {status === "error" && error ? (
-          <ErrorState message={error} onRetry={() => void processTranscript()} />
-        ) : null}
-        {status === "success" && result ? (
-          <ResultState
-            result={result}
-            copiedKey={copiedKey}
-            checkedTasks={checkedTasks}
-            onToggleTask={(index) =>
-              setCheckedTasks((current) => ({
-                ...current,
-                [index]: !current[index],
-              }))
-            }
-            onCopySummary={() =>
-              void copyText("summary", buildSummaryText(result))
-            }
-            onCopyTasks={() => void copyText("tasks", buildTasksText(result))}
-          />
-        ) : null}
+        <div className="result-body">
+          {status === "idle" ? <EmptyState /> : null}
+          {status === "loading" ? <LoadingState /> : null}
+          {status === "error" && error ? (
+            <ErrorState
+              message={error}
+              onRetry={() => void processTranscript()}
+            />
+          ) : null}
+          {status === "success" && result ? (
+            <ResultState
+              result={result}
+              checkedTasks={checkedTasks}
+              taskView={taskView}
+              onTaskViewChange={setTaskView}
+              onToggleTask={(index) =>
+                setCheckedTasks((current) => ({
+                  ...current,
+                  [index]: !current[index],
+                }))
+              }
+            />
+          ) : null}
+        </div>
       </section>
     </div>
   );
@@ -339,31 +302,129 @@ async function writeClipboard(text: string): Promise<boolean> {
   }
 }
 
+function buildMarkdown(summary: MeetingSummary) {
+  const lines = ["# Резюме", "", summary.summary, "", "# Задачи", ""];
+
+  if (summary.tasks.length === 0) {
+    lines.push("На встрече задачи не обсуждали.");
+    return lines.join("\n");
+  }
+
+  for (const task of summary.tasks) {
+    const assignee = task.assignee ?? UNASSIGNED_LABEL;
+    const deadline = task.deadline ?? UNASSIGNED_LABEL;
+    lines.push(`- [ ] ${task.action}`);
+    lines.push(`  - Исполнитель: ${assignee}`);
+    lines.push(`  - Срок: ${deadline}`);
+  }
+
+  return lines.join("\n");
+}
+
+function initials(name: string) {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) {
+    return "?";
+  }
+  if (parts.length === 1) {
+    return parts[0].slice(0, 1).toLocaleUpperCase("ru-RU");
+  }
+  return `${parts[0].slice(0, 1)}${parts[1].slice(0, 1)}`.toLocaleUpperCase(
+    "ru-RU",
+  );
+}
+
 function EmptyState() {
   return (
-    <div className="state-card">
-      <div className="state-icon" aria-hidden="true">
-        <SparkIcon />
-      </div>
-      <h3>Здесь появится сводка</h3>
-      <p>
-        После обработки вы увидите договорённости и список задач. Если поручений
-        не было, мы скажем об этом прямо.
+    <div className="empty-preview">
+      <p className="preview-kicker">
+        После обработки здесь появятся резюме и список задач.
       </p>
+      <article className="summary-block">
+        <p className="eyebrow">Резюме</p>
+        <p className="summary-text">
+          Краткий пересказ встречи: решения и договорённости.
+        </p>
+      </article>
+      <article className="tasks-block">
+        <p className="eyebrow">Задачи</p>
+        <ul className="task-list">
+          <PreviewTask action="Что нужно сделать" assignee="Исполнитель" deadline="срок" />
+          <PreviewTask action="Ещё одно поручение" assignee="Исполнитель" />
+        </ul>
+      </article>
     </div>
+  );
+}
+
+function PreviewTask({
+  action,
+  assignee,
+  deadline,
+}: {
+  action: string;
+  assignee: string;
+  deadline?: string;
+}) {
+  return (
+    <li>
+      <span className="preview-check" aria-hidden="true" />
+      <div className="task-body">
+        <p className="task-action">{action}</p>
+        <p className="task-meta">
+          <span className="assignee">
+            <span className="avatar" aria-hidden="true">
+              {assignee.slice(0, 1)}
+            </span>
+            {assignee}
+          </span>
+          {deadline ? (
+            <span className="deadline-badge">{deadline}</span>
+          ) : (
+            <span className="meta-missing">Срок: не назначен</span>
+          )}
+        </p>
+      </div>
+    </li>
   );
 }
 
 function LoadingState() {
   return (
-    <div className="state-card loading-card" role="status">
-      <div className="spinner" aria-hidden="true" />
-      <h3>Читаем расшифровку</h3>
-      <p>Собираем резюме и проверяем, какие задачи действительно прозвучали.</p>
-      <div className="skeleton-stack" aria-hidden="true">
+    <div className="preview-state" role="status">
+      <p className="preview-kicker">Читаем расшифровку</p>
+      <ResultSkeleton />
+    </div>
+  );
+}
+
+function ResultSkeleton() {
+  return (
+    <div className="result-skeleton">
+      <div className="skeleton-summary">
         <span />
         <span />
         <span />
+      </div>
+      <div className="skeleton-tasks">
+        <SkeletonTask />
+        <SkeletonTask />
+        <SkeletonTask />
+      </div>
+    </div>
+  );
+}
+
+function SkeletonTask() {
+  return (
+    <div className="skeleton-task">
+      <span className="skeleton-check" />
+      <div className="skeleton-task-body">
+        <span className="skeleton-line" />
+        <span className="skeleton-meta">
+          <span className="skeleton-avatar" />
+          <span className="skeleton-badge" />
+        </span>
       </div>
     </div>
   );
@@ -377,7 +438,7 @@ function ErrorState({
   onRetry: () => void;
 }) {
   return (
-    <div className="state-card error-card" role="alert">
+    <div className="error-state" role="alert">
       <h3>Не удалось обработать встречу</h3>
       <p>{message}</p>
       <p className="muted">Введённый текст остался на месте — можно повторить запрос.</p>
@@ -390,86 +451,69 @@ function ErrorState({
 
 function ResultState({
   result,
-  copiedKey,
   checkedTasks,
+  taskView,
+  onTaskViewChange,
   onToggleTask,
-  onCopySummary,
-  onCopyTasks,
 }: {
   result: MeetingSummary;
-  copiedKey: string | null;
   checkedTasks: Record<number, boolean>;
+  taskView: TaskView;
+  onTaskViewChange: (view: TaskView) => void;
   onToggleTask: (index: number) => void;
-  onCopySummary: () => void;
-  onCopyTasks: () => void;
 }) {
+  const indexedTasks = result.tasks.map((task, index) => ({ task, index }));
+
   return (
     <div className="result-stack">
-      <article className="result-block">
-        <div className="block-heading">
-          <p className="eyebrow">Резюме встречи</p>
-          <button type="button" className="text-button" onClick={onCopySummary}>
-            <CopyIcon />
-            {copiedKey === "summary" ? "Скопировано" : "Скопировать"}
-          </button>
-        </div>
+      <article className="summary-block">
+        <p className="eyebrow">Резюме</p>
         <p className="summary-text">{highlightFacts(result.summary)}</p>
       </article>
 
-      <article className="result-block">
-        <div className="block-heading">
+      <article className="tasks-block">
+        <div className="tasks-heading">
           <p className="eyebrow">Задачи</p>
-          <button type="button" className="text-button" onClick={onCopyTasks}>
-            <CopyIcon />
-            {copiedKey === "tasks" ? "Скопировано" : "Скопировать"}
-          </button>
+          {result.tasks.length > 0 ? (
+            <div className="view-toggle" role="group" aria-label="Как показать задачи">
+              <button
+                type="button"
+                className={taskView === "all" ? "chip chip-active" : "chip"}
+                aria-pressed={taskView === "all"}
+                onClick={() => onTaskViewChange("all")}
+              >
+                Все
+              </button>
+              <button
+                type="button"
+                className={taskView === "people" ? "chip chip-active" : "chip"}
+                aria-pressed={taskView === "people"}
+                onClick={() => onTaskViewChange("people")}
+              >
+                По людям
+              </button>
+            </div>
+          ) : null}
         </div>
+
         {result.tasks.length === 0 ? (
-          <div className="empty-tasks">
-            <span className="empty-check" aria-hidden="true">
-              <CheckIcon />
-            </span>
-            <p>На встрече задачи не обсуждали.</p>
-          </div>
+          <p className="empty-tasks">На встрече задачи не обсуждали.</p>
+        ) : taskView === "people" ? (
+          <PeopleTaskList
+            items={indexedTasks}
+            checkedTasks={checkedTasks}
+            onToggleTask={onToggleTask}
+          />
         ) : (
           <ul className="task-list">
-            {result.tasks.map((task, index) => {
-              const checked = Boolean(checkedTasks[index]);
-
-              return (
-                <li key={`${task.action}-${index}`} className={checked ? "is-done" : undefined}>
-                  <label className="task-check">
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={() => onToggleTask(index)}
-                    />
-                    <span className="sr-only">Отметить задачу: {task.action}</span>
-                  </label>
-                  <div>
-                    <p className="task-action">{task.action}</p>
-                    {task.assignee || task.deadline ? (
-                      <p className="task-meta">
-                        {task.assignee ? (
-                          <span className="tag tag-person">
-                            <span className="avatar" aria-hidden="true">
-                              {task.assignee.slice(0, 1)}
-                            </span>
-                            {task.assignee}
-                          </span>
-                        ) : null}
-                        {task.deadline ? (
-                          <span className="tag tag-deadline">
-                            <CalendarIcon />
-                            {task.deadline}
-                          </span>
-                        ) : null}
-                      </p>
-                    ) : null}
-                  </div>
-                </li>
-              );
-            })}
+            {indexedTasks.map(({ task, index }) => (
+              <TaskRow
+                key={`${task.action}-${index}`}
+                task={task}
+                checked={Boolean(checkedTasks[index])}
+                onToggle={() => onToggleTask(index)}
+              />
+            ))}
           </ul>
         )}
       </article>
@@ -477,61 +521,96 @@ function ResultState({
   );
 }
 
-function SparkIcon() {
+function PeopleTaskList({
+  items,
+  checkedTasks,
+  onToggleTask,
+}: {
+  items: { task: MeetingTask; index: number }[];
+  checkedTasks: Record<number, boolean>;
+  onToggleTask: (index: number) => void;
+}) {
+  const groups = new Map<string, { task: MeetingTask; index: number }[]>();
+
+  for (const item of items) {
+    const key = item.task.assignee ?? UNASSIGNED_LABEL;
+    const current = groups.get(key) ?? [];
+    current.push(item);
+    groups.set(key, current);
+  }
+
   return (
-    <svg viewBox="0 0 20 20" aria-hidden="true">
-      <path
-        d="M10 2.5 11.4 7 16 8.4 11.4 9.8 10 14.3 8.6 9.8 4 8.4 8.6 7 10 2.5Z"
-        fill="currentColor"
-      />
-    </svg>
+    <div className="people-groups">
+      {[...groups.entries()].map(([name, groupItems]) => (
+        <section key={name} className="people-group">
+          <header className="people-group-heading">
+            {name === UNASSIGNED_LABEL ? (
+              <span className="avatar avatar-empty" aria-hidden="true">
+                —
+              </span>
+            ) : (
+              <span className="avatar" aria-hidden="true">
+                {initials(name)}
+              </span>
+            )}
+            <h3 className={name === UNASSIGNED_LABEL ? "is-missing" : undefined}>
+              {name}
+            </h3>
+          </header>
+          <ul className="task-list">
+            {groupItems.map(({ task, index }) => (
+              <TaskRow
+                key={`${task.action}-${index}`}
+                task={task}
+                checked={Boolean(checkedTasks[index])}
+                onToggle={() => onToggleTask(index)}
+                hideAssignee
+              />
+            ))}
+          </ul>
+        </section>
+      ))}
+    </div>
   );
 }
 
-function TrashIcon() {
+function TaskRow({
+  task,
+  checked,
+  onToggle,
+  hideAssignee = false,
+}: {
+  task: MeetingTask;
+  checked: boolean;
+  onToggle: () => void;
+  hideAssignee?: boolean;
+}) {
   return (
-    <svg viewBox="0 0 20 20" aria-hidden="true">
-      <path
-        d="M7 3.5h6M4.5 6h11M8 8.5v5M12 8.5v5M6 6l.6 9.2A1.5 1.5 0 0 0 8.1 16.5h3.8a1.5 1.5 0 0 0 1.5-1.3L14 6"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-      />
-    </svg>
-  );
-}
-
-function CopyIcon() {
-  return (
-    <svg viewBox="0 0 20 20" aria-hidden="true">
-      <rect x="7" y="7" width="8.5" height="8.5" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
-      <path d="M5.5 13H5A1.5 1.5 0 0 1 3.5 11.5V5A1.5 1.5 0 0 1 5 3.5h6.5A1.5 1.5 0 0 1 13 5v.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
-    </svg>
-  );
-}
-
-function DownloadIcon() {
-  return (
-    <svg viewBox="0 0 20 20" aria-hidden="true">
-      <path d="M10 3.5v9M6.5 9.5 10 13l3.5-3.5M4 16.5h12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function CheckIcon() {
-  return (
-    <svg viewBox="0 0 20 20" aria-hidden="true">
-      <path d="M4.5 10.5 8 14l7.5-8" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function CalendarIcon() {
-  return (
-    <svg viewBox="0 0 20 20" aria-hidden="true">
-      <rect x="3.5" y="4.5" width="13" height="12" rx="2" fill="none" stroke="currentColor" strokeWidth="1.5" />
-      <path d="M3.5 8h13M7 3.5v2.5M13 3.5v2.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-    </svg>
+    <li className={checked ? "is-done" : undefined}>
+      <label className="task-check">
+        <input type="checkbox" checked={checked} onChange={onToggle} />
+        <span className="sr-only">Отметить задачу: {task.action}</span>
+      </label>
+      <div className="task-body">
+        <p className="task-action">{task.action}</p>
+        <p className="task-meta">
+          {hideAssignee ? null : task.assignee ? (
+            <span className="assignee">
+              <span className="avatar" aria-hidden="true">
+                {initials(task.assignee)}
+              </span>
+              {task.assignee}
+            </span>
+          ) : (
+            <span className="meta-missing">Исполнитель: {UNASSIGNED_LABEL}</span>
+          )}
+          {task.deadline ? (
+            <span className="deadline-badge">{task.deadline}</span>
+          ) : (
+            <span className="meta-missing">Срок: {UNASSIGNED_LABEL}</span>
+          )}
+        </p>
+      </div>
+    </li>
   );
 }

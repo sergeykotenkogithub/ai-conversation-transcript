@@ -1,4 +1,5 @@
 import { MeetingWorkspace } from "@/components/meeting-workspace";
+import { ThemeToggle } from "@/components/theme-toggle";
 
 export default function Home() {
   return (
@@ -13,11 +14,14 @@ export default function Home() {
             С
           </span>
           <div>
-            <p className="brand-name">Сводка</p>
+            <h1 className="brand-name">Сводка</h1>
             <p className="brand-tag">резюме встречи и список задач</p>
           </div>
         </div>
-        <p className="topbar-note">Только факты из расшифровки</p>
+        <div className="topbar-actions">
+          <p className="topbar-note">Только факты из расшифровки</p>
+          <ThemeToggle />
+        </div>
       </header>
 
       <MeetingWorkspace />

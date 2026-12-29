@@ -1,36 +1,90 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Сводка
 
-## Getting Started
+Веб-приложение, которое превращает текстовую расшифровку встречи в краткое резюме и список задач. Нужно, чтобы после созвона не перечитывать весь разговор: достаточно вставить текст и сразу увидеть, о чём договорились и кто что берёт на себя.
 
-First, run the development server:
+## Как запустить
+
+1. Установите зависимости:
+
+```bash
+npm install
+```
+
+2. Создайте файл `.env.local` по образцу `.env.example` и укажите ключ API:
+
+```bash
+OPENAI_API_KEY=ваш_ключ
+```
+
+По умолчанию приложение обращается к OpenAI и модели `gpt-4o`.
+
+Для DeepSeek добавьте:
+
+```bash
+OPENAI_API_KEY=ваш_ключ_deepseek
+OPENAI_BASE_URL=https://api.deepseek.com
+OPENAI_MODEL=deepseek-chat
+```
+
+Если у вас ключ OpenRouter (`sk-or-...`), его можно положить в `OPENAI_API_KEY` или `OPENROUTER_API_KEY`. Приложение само отправит запрос на OpenRouter и возьмёт модель `openai/gpt-4o`.
+
+3. Запустите приложение:
 
 ```bash
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Откройте [http://localhost:3000](http://localhost:3000).
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Сборка для продакшена:
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+npm run build
+npm start
+```
 
-## Learn More
+## Переменные окружения
 
-To learn more about Next.js, take a look at the following resources:
+| Переменная | Обязательна | Назначение |
+| --- | --- | --- |
+| `OPENAI_API_KEY` | да, если нет `OPENROUTER_API_KEY` | Ключ OpenAI, DeepSeek или OpenRouter |
+| `OPENROUTER_API_KEY` | нет | Запасной ключ OpenRouter |
+| `OPENAI_BASE_URL` | нет | Базовый URL OpenAI-совместимого API. Для DeepSeek: `https://api.deepseek.com` |
+| `OPENAI_MODEL` | нет | Имя модели. По умолчанию `gpt-4o` |
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+Ключ хранится только на сервере и не попадает в браузер.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+Подробное описание интерфейса, адаптива и UI/UX лежит в файле `UI-UX.md`.
 
-## Deploy on Vercel
+## Как пользоваться
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+1. Вставьте текст встречи или выберите один из примеров.
+2. Нажмите «Составить сводку».
+3. Справа появятся резюме и задачи.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Если поле пустое или состоит из пробелов, запрос на сервер не отправляется. Пока модель отвечает, виден индикатор загрузки. Если произошла ошибка, текст остаётся в поле и запрос можно повторить.
+
+## Технические решения
+
+- **Next.js App Router.** Клиент и сервер живут в одном проекте, поэтому приложение удобно запускать локально и деплоить на Vercel.
+- **Серверный Route Handler `POST /api/summarize`.** Браузер не ходит в языковую модель напрямую: так ключ API остаётся на сервере.
+- **OpenAI SDK.** Один и тот же клиент работает с OpenAI, DeepSeek и OpenRouter, потому что все они совместимы с Chat Completions API.
+- **Структурированный JSON.** Модель просят вернуть резюме и задачи в заранее заданной схеме. Ответ дополнительно проверяется через Zod, чтобы интерфейс не зависел от случайного формата текста.
+- **Осторожный промпт.** Ответственный и срок попадают в задачу только если они явно названы. Дата релиза продукта не переносится автоматически на личные поручения.
+- **Проверка на клиенте и на сервере.** Пустой текст отсекается в браузере, а сервер повторяет ту же проверку на случай прямого запроса к API.
+
+## Ограничения текущей версии
+
+- Нет истории встреч: после обновления страницы результат пропадает.
+- Качество сводки зависит от расшифровки. Если в тексте путаница с именами, модель тоже может ошибиться.
+- Длинные встречи ограничены 20 000 символами.
+- Приложение не загружает аудио и не делает расшифровку само — на вход нужен уже готовый текст.
+- Anthropic в этой версии не подключён напрямую: для Claude понадобился бы отдельный SDK.
+
+## Что улучшить, если будет больше времени
+
+- Сохранять последние сводки в `localStorage` или в базе.
+- Добавить загрузку `.txt` и экспорт результата.
+- Поддержать Anthropic отдельным провайдером.
+- Показывать, из каких фраз расшифровки взялась каждая задача.
+- Добавить авторизацию и лимиты запросов, если приложением будут пользоваться несколько команд.

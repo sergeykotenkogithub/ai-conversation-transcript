@@ -1,5 +1,13 @@
-import { MAX_TRANSCRIPT_LENGTH, summarizeRequestSchema } from "@/lib/schema";
-import { SummarizeError, summarizeMeeting } from "@/lib/summarize";
+import {
+  hasTranscriptLetters,
+  MAX_TRANSCRIPT_LENGTH,
+  summarizeRequestSchema,
+} from "@/lib/schema";
+import {
+  SummarizeError,
+  summarizeMeeting,
+  unusableWithoutLetters,
+} from "@/lib/summarize";
 
 export const maxDuration = 60;
 
@@ -40,6 +48,10 @@ export async function POST(request: Request) {
       },
       { status: 413 },
     );
+  }
+
+  if (!hasTranscriptLetters(transcript)) {
+    return Response.json(unusableWithoutLetters());
   }
 
   try {

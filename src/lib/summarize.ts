@@ -1,7 +1,14 @@
 import OpenAI from "openai";
 import { extractJsonObject } from "@/lib/extract-json";
 import { buildUserPrompt, SYSTEM_PROMPT } from "@/lib/prompt";
-import { meetingSummarySchema, type MeetingSummary } from "@/lib/schema";
+import {
+  hasTranscriptLetters,
+  meetingSummarySchema,
+  modelMeetingResponseSchema,
+  UNUSABLE_GARBAGE_REASON,
+  UNUSABLE_NOT_MEETING_REASON,
+  type SummarizeResponse,
+} from "@/lib/schema";
 
 export class SummarizeError extends Error {
   constructor(
@@ -48,9 +55,35 @@ function getClient(): OpenAI {
   });
 }
 
+const UNUSABLE_SUMMARY_PATTERN =
+  /(does not contain any meaningful|no meaningful content|not (a |an )?(meeting|transcript)|cannot (summarize|be summarized)|не содержит (никакого )?(осмысленн|полезн)|нет (осмысленн|полезн).{0,40}(содержан|обсужден)|не (является|похож).{0,40}(встреч|расшифровк)|невозможно составить сводк)/i;
+
+function looksLikeUnusableSummary(summary: string): boolean {
+  return UNUSABLE_SUMMARY_PATTERN.test(summary);
+}
+
+function russianReason(reason: string, fallback: string): string {
+  return /[А-Яа-яЁё]/.test(reason) ? reason : fallback;
+}
+
+function unusableResult(reason: string): SummarizeResponse {
+  return {
+    usable: false,
+    reason,
+  };
+}
+
+export function unusableWithoutLetters(): SummarizeResponse {
+  return unusableResult(UNUSABLE_GARBAGE_REASON);
+}
+
 export async function summarizeMeeting(
   transcript: string,
-): Promise<MeetingSummary> {
+): Promise<SummarizeResponse> {
+  if (!hasTranscriptLetters(transcript)) {
+    return unusableWithoutLetters();
+  }
+
   const client = getClient();
   const { model } = getProviderConfig();
 
@@ -84,11 +117,30 @@ export async function summarizeMeeting(
   }
 
   try {
-    const parsed = meetingSummarySchema.parse(extractJsonObject(content));
+    const parsed = modelMeetingResponseSchema.parse(extractJsonObject(content));
+    const reason = parsed.reason?.trim() ?? "";
+    const summary = parsed.summary?.trim() ?? "";
+    const tasks = (parsed.tasks ?? []).filter((task) => task.action.length > 0);
+
+    if (parsed.usable === false) {
+      return unusableResult(
+        russianReason(reason, UNUSABLE_NOT_MEETING_REASON),
+      );
+    }
+
+    if (summary.length > 0 && looksLikeUnusableSummary(summary)) {
+      return unusableResult(UNUSABLE_NOT_MEETING_REASON);
+    }
+
+    const usable = meetingSummarySchema.parse({
+      summary,
+      tasks,
+    });
 
     return {
-      summary: parsed.summary,
-      tasks: parsed.tasks.filter((task) => task.action.length > 0),
+      usable: true,
+      summary: usable.summary,
+      tasks: usable.tasks,
     };
   } catch (error) {
     console.error("Failed to parse model response", error);

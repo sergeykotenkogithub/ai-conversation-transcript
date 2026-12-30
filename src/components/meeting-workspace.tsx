@@ -4,12 +4,14 @@ import { FormEvent, KeyboardEvent, useMemo, useRef, useState } from "react";
 import { highlightFacts } from "@/lib/highlight";
 import {
   MAX_TRANSCRIPT_LENGTH,
+  UNUSABLE_NOT_MEETING_REASON,
   type MeetingSummary,
   type MeetingTask,
+  type SummarizeResponse,
 } from "@/lib/schema";
 import { SAMPLE_TRANSCRIPTS } from "@/lib/samples";
 
-type Status = "idle" | "loading" | "success" | "error";
+type Status = "idle" | "loading" | "success" | "warning" | "error";
 type TaskView = "all" | "people";
 
 const UNASSIGNED_LABEL = "не назначен";
@@ -18,6 +20,7 @@ export function MeetingWorkspace() {
   const [transcript, setTranscript] = useState("");
   const [status, setStatus] = useState<Status>("idle");
   const [result, setResult] = useState<MeetingSummary | null>(null);
+  const [warning, setWarning] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [selectedSampleId, setSelectedSampleId] = useState<string | null>(null);
@@ -71,6 +74,7 @@ export function MeetingWorkspace() {
 
     setFieldError(null);
     setError(null);
+    setWarning(null);
     setCopied(null);
     setCheckedTasks({});
     setTaskView("all");
@@ -84,15 +88,25 @@ export function MeetingWorkspace() {
         body: JSON.stringify({ transcript: trimmed }),
       });
 
-      const payload = (await response.json()) as MeetingSummary & {
+      const payload = (await response.json()) as SummarizeResponse & {
         error?: string;
       };
 
       if (!response.ok) {
         throw new Error(
-          payload.error ||
+          russianErrorMessage(
+            payload.error,
             "Не получилось обработать встречу. Попробуйте ещё раз.",
+          ),
         );
+      }
+
+      if (payload.usable === false) {
+        setResult(null);
+        setWarning(payload.reason || UNUSABLE_NOT_MEETING_REASON);
+        setStatus("warning");
+        revealResult();
+        return;
       }
 
       setResult({
@@ -102,12 +116,7 @@ export function MeetingWorkspace() {
       setStatus("success");
       revealResult();
     } catch (caught) {
-      const message =
-        caught instanceof Error
-          ? caught.message
-          : "Сеть недоступна. Проверьте соединение и повторите запрос.";
-
-      setError(message);
+      setError(toUserErrorMessage(caught));
       setStatus("error");
       revealResult();
     }
@@ -259,6 +268,9 @@ export function MeetingWorkspace() {
               onRetry={() => void processTranscript()}
             />
           ) : null}
+          {status === "warning" && warning ? (
+            <WarningState message={warning} />
+          ) : null}
           {status === "success" && result ? (
             <ResultState
               result={result}
@@ -277,6 +289,38 @@ export function MeetingWorkspace() {
       </section>
     </div>
   );
+}
+
+const NETWORK_ERROR_MESSAGE =
+  "Сеть недоступна. Проверьте соединение и повторите запрос.";
+const GENERIC_ERROR_MESSAGE =
+  "Не получилось обработать встречу. Попробуйте ещё раз.";
+
+function hasRussianText(value: string) {
+  return /[А-Яа-яЁё]/.test(value);
+}
+
+function russianErrorMessage(value: string | undefined, fallback: string) {
+  const trimmed = value?.trim() ?? "";
+  return trimmed && hasRussianText(trimmed) ? trimmed : fallback;
+}
+
+function toUserErrorMessage(caught: unknown) {
+  if (!(caught instanceof Error)) {
+    return NETWORK_ERROR_MESSAGE;
+  }
+
+  const message = caught.message.trim();
+  if (
+    caught instanceof TypeError ||
+    /failed to fetch|networkerror|load failed|network request failed/i.test(
+      message,
+    )
+  ) {
+    return NETWORK_ERROR_MESSAGE;
+  }
+
+  return russianErrorMessage(message, GENERIC_ERROR_MESSAGE);
 }
 
 async function writeClipboard(text: string): Promise<boolean> {
@@ -445,6 +489,16 @@ function ErrorState({
       <button type="button" className="primary" onClick={onRetry}>
         Повторить
       </button>
+    </div>
+  );
+}
+
+function WarningState({ message }: { message: string }) {
+  return (
+    <div className="warning-state" role="status">
+      <h3>Сводку составить нельзя</h3>
+      <p>{message}</p>
+      <p className="muted">Исправьте текст слева и составьте сводку ещё раз.</p>
     </div>
   );
 }

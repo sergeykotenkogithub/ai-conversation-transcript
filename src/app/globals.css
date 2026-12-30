@@ -19,6 +19,8 @@
   --chip: #1c2129;
   --danger: #f87171;
   --danger-soft: #2a1518;
+  --warning: #fbbf24;
+  --warning-soft: #2a2414;
   --focus: #34d399;
   --skeleton: #2c3440;
   --skeleton-strong: #3d4756;
@@ -46,6 +48,8 @@
   --chip: #eef1f4;
   --danger: #b91c1c;
   --danger-soft: #fef2f2;
+  --warning: #b45309;
+  --warning-soft: #fffbeb;
   --focus: #047857;
   --skeleton: #e8edf2;
   --skeleton-strong: #d8dee6;
@@ -170,6 +174,7 @@ svg {
 .task-action,
 .preview-kicker,
 .error-state h3,
+.warning-state h3,
 .people-group-heading h3 {
   margin: 0;
 }
@@ -258,7 +263,8 @@ svg {
 }
 
 .panel-heading h2,
-.error-state h3 {
+.error-state h3,
+.warning-state h3 {
   font-size: 0.92rem;
   font-weight: 650;
   letter-spacing: -0.02em;
@@ -494,6 +500,7 @@ textarea:disabled {
 .preview-state,
 .empty-preview,
 .error-state,
+.warning-state,
 .result-stack {
   display: flex;
   flex: 1;
@@ -636,6 +643,20 @@ textarea:disabled {
 .error-state .primary {
   margin-top: var(--space-2);
   align-self: flex-start;
+}
+
+.warning-state {
+  gap: var(--space-2);
+  justify-content: flex-start;
+  padding: var(--space-4);
+  border: 1px solid var(--warning);
+  border-radius: var(--radius-md);
+  background: var(--warning-soft);
+}
+
+.warning-state p {
+  margin: 0;
+  line-height: 1.5;
 }
 
 .result-stack {
